@@ -1,0 +1,55 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-dark-950 text-slate-200 min-h-screen antialiased selection:bg-brand-600 selection:text-white;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  }
+
+  button, input, select, textarea {
+    outline-color: #4b7ec2;
+  }
+}
+
+/* Minimal flat scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #16191d;
+}
+::-webkit-scrollbar-thumb {
+  background: #2e343e;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3f4754;
+}
+
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #2e343e #16191d;
+}
+
+/* Flat, matte surface utilities (no glass, no blur, no glow) */
+.glass-panel {
+  background: #16191d;
+  border: 1px solid #2e343e;
+}
+
+.glass-card {
+  background: #1c2026;
+  border: 1px solid #2e343e;
+}
+
+.glow-purple {
+  box-shadow: none;
+}
+
+.glow-best {
+  box-shadow: none;
+  border-color: #8f7236 !important;
+}

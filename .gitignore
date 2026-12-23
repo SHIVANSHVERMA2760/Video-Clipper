@@ -1,0 +1,67 @@
+# Secrets & local configuration (NEVER commit)
+.env
+.env.local
+.env.*
+!.env.example
+client_secrets.json
+token.json
+token.pickle
+youtube_token.json
+*.pem
+*.key
+*.crt
+
+# Databases & user data
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+outputs/
+test_media/
+uploads/
+*.log
+
+# Media files (prevent accidental large/copyrighted uploads)
+*.mp4
+*.mkv
+*.mov
+*.avi
+*.webm
+*.ts
+*.flv
+*.m4v
+*.wmv
+*.wav
+*.mp3
+*.srt
+*.ass
+*.ssa
+*.vtt
+
+# Dependencies & builds
+backend/.venv/
+.venv/
+venv/
+frontend/node_modules/
+node_modules/
+frontend/dist/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Bundled local binary tools (optional — users can install via PATH or download)
+tools/ffmpeg/
+tools/node/
+tools/uv_dir/
+tools/uv.exe
+tools/*.exe
+tools/*.zip
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

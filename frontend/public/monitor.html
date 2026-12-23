@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AutoShorts — Live Backend Logic Monitor</title>
+    <style>
+      :root {
+        --bg: #111315;
+        --panel: #16191d;
+        --card: #1c2026;
+        --border: #2e343e;
+        --text: #e2e8f0;
+        --muted: #94a3b8;
+        --dim: #64748b;
+        --blue: #4b7ec2;
+        --green: #4d9a73;
+        --yellow: #c49a47;
+        --red: #c95a5a;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: Inter, system-ui, -apple-system, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 20px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--border);
+      }
+      .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+      .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); display: inline-block; }
+      .dot.off { background: var(--red); }
+      .actions { display: flex; align-items: center; gap: 8px; }
+      button, a.btn {
+        background: var(--card);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 6px 12px;
+        font-size: 12px;
+        cursor: pointer;
+        text-decoration: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      button:hover, a.btn:hover { background: #232830; }
+      button.active { border-color: var(--blue); color: #fff; }
+      main { max-width: 1280px; margin: 0 auto; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+      .panel {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 14px 16px;
+      }
+      .panel h2 {
+        margin: 0 0 10px 0;
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--muted);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .kv { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; border-bottom: 1px solid #1e232a; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+      .kv:last-child { border-bottom: 0; }
+      .kv .k { color: var(--dim); }
+      .stages { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+      @media (max-width: 720px) { .stages { grid-template-columns: repeat(2, 1fr); } }
+      .stage {
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 10px;
+      }
+      .stage.active { border-color: var(--blue); background: #192230; }
+      .stage.done { border-color: rgba(77,154,115,0.45); }
+      .stage.failed { border-color: rgba(201,90,90,0.6); }
+      .stage .title { font-weight: 600; font-size: 12px; margin-bottom: 4px; }
+      .stage .desc { font-size: 11px; color: var(--muted); }
+      .job-card {
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 12px;
+        margin-bottom: 8px;
+      }
+      .job-card:last-child { margin-bottom: 0; }
+      .bar { height: 6px; background: #232830; border-radius: 999px; overflow: hidden; margin: 8px 0; }
+      .bar > div { height: 100%; background: var(--blue); transition: width 0.25s ease; }
+      .bar > div.done { background: var(--green); }
+      .bar > div.failed { background: var(--red); }
+      .badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; font-family: ui-monospace, Menlo, monospace; font-size: 11px; }
+      .badge { padding: 2px 7px; border-radius: 4px; border: 1px solid var(--border); background: var(--panel); color: var(--muted); }
+      .badge.ready { color: var(--green); border-color: rgba(77,154,115,0.4); }
+      .badge.rendering { color: var(--blue); border-color: rgba(75,126,194,0.4); }
+      .badge.failed { color: var(--red); border-color: rgba(201,90,90,0.4); }
+      .logs {
+        background: #0c0e10;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 10px 12px;
+        max-height: 360px;
+        overflow-y: auto;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11.5px;
+      }
+      .log-row { display: grid; grid-template-columns: 74px 52px 1fr; gap: 8px; padding: 3px 0; border-bottom: 1px solid #15191e; word-break: break-word; }
+      .log-row .ts { color: var(--dim); }
+      .log-row .lvl { font-weight: 600; }
+      .lvl-INFO { color: var(--muted); }
+      .lvl-WARN { color: var(--yellow); }
+      .lvl-ERROR { color: var(--red); }
+      .muted { color: var(--dim); font-size: 12px; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span id="connDot" class="dot"></span>
+        <span>AutoShorts — Backend Logic Monitor</span>
+        <span id="lastUpdated" class="muted mono">Connecting...</span>
+      </div>
+      <div class="actions">
+        <button id="togglePollBtn" type="button" class="active">Live (2s)</button>
+        <a href="/" class="btn">Back to Studio</a>
+      </div>
+    </header>
+
+    <main>
+      <section class="panel">
+        <h2>
+          <span>Pipeline Execution Logic (Active Flow)</span>
+          <span id="activeJobLabel" class="mono muted">No active job</span>
+        </h2>
+        <div id="stageFlow" class="stages">
+          <div class="stage" data-stage="stage1_extracting">
+            <div class="title">1. Audio &amp; Probe</div>
+            <div class="desc">ffprobe metadata + 16kHz mono WAV disk-stream extraction (no full RAM load)</div>
+          </div>
+          <div class="stage" data-stage="stage2_transcribing">
+            <div class="title">2. Dialogue &amp; Translate</div>
+            <div class="desc">Embedded subtitles first → cached faster-whisper INT8 CUDA + optional translation</div>
+          </div>
+          <div class="stage" data-stage="stage3_curating">
+            <div class="title">3. Behavior &amp; AI Curator</div>
+            <div class="desc">Optical flow + 52-blendshape emotion scan + Gemini/Local viral clip ranking</div>
+          </div>
+          <div class="stage" data-stage="stage4_rendering">
+            <div class="title">4. Parallel GPU Render</div>
+            <div class="desc">Downscaled blur + .ass captions + HW-decode/NVENC → CPU-decode/NVENC → x264</div>
+          </div>
+        </div>
+      </section>
+
+      <div class="grid">
+        <section class="panel">
+          <h2><span>Hardware &amp; Encoder Profile</span></h2>
+          <div id="hwBox" class="muted">Loading system status...</div>
+        </section>
+
+        <section class="panel">
+          <h2><span>Active Jobs &amp; Clip Counts</span></h2>
+          <div id="jobsBox" class="muted">Loading jobs...</div>
+        </section>
+      </div>
+
+      <section class="panel">
+        <h2>
+          <span>Backend Log Stream</span>
+          <span class="actions">
+            <button type="button" class="filter-btn active" data-lvl="ALL">All</button>
+            <button type="button" class="filter-btn" data-lvl="INFO">Info</button>
+            <button type="button" class="filter-btn" data-lvl="WARN">Warn</button>
+            <button type="button" class="filter-btn" data-lvl="ERROR">Error</button>
+          </span>
+        </h2>
+        <div id="logsBox" class="logs">
+          <div class="muted">Waiting for backend logs...</div>
+        </div>
+      </section>
+    </main>
+
+    <script src="/monitor.js"></script>
+  </body>
+</html>
