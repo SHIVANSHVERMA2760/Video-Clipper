@@ -95,6 +95,15 @@ python backend/setup_local_llm.py --check   # Preview recommended model for your
 python backend/setup_local_llm.py           # Download best-fit model into backend/pipeline/models/
 ```
 
+```mermaid
+flowchart LR
+    D["setup_local_llm.py"] --> C{"Detect Hardware"}
+    C -->|"NVIDIA >= 10 GB / Mac >= 24 GB"| M7["Qwen2.5-7B Q4_K_M (~4.7 GB)"]
+    C -->|"GPU 4-9 GB / Mac 16 GB"| M3["Qwen2.5-3B Q4_K_M (~2.0 GB)"]
+    C -->|"iGPU / CPU >= 8 GB RAM"| M1["Qwen2.5-1.5B Q4_K_M (~1.0 GB)"]
+    C -->|"Low RAM (< 8 GB)"| M0["Qwen2.5-0.5B Q4_K_M (~0.4 GB)"]
+```
+
 | Hardware Tier | Auto-Selected Model | Size |
 |---|---|---:|
 | **≥ 10 GB VRAM** (or Apple Silicon **≥ 24 GB RAM**) | `qwen2.5-7b-instruct-q4_k_m.gguf` | ~4.7 GB |
@@ -165,12 +174,14 @@ cp .env.example .env
 
 All settings in `.env.example` are safe local defaults — leave `GEMINI_API_KEY` blank to run 100% offline, and leave `OUTPUT_DIR` blank to save outputs inside `./outputs`.
 
-### 2. Install Backend Dependencies
+### 2. Install Backend Dependencies (& Optional Local AI Model)
 
 ```powershell
 # Windows (PowerShell)
 python -m venv backend\.venv
 .\backend\.venv\Scripts\pip install -r backend\requirements.txt
+# Optional: auto-detect GPU/RAM and download matching Qwen2.5 GGUF model
+.\backend\.venv\Scripts\python.exe backend\setup_local_llm.py
 ```
 
 ```bash
@@ -178,6 +189,8 @@ python -m venv backend\.venv
 python3.11 -m venv backend/.venv
 source backend/.venv/bin/activate
 pip install -r backend/requirements.txt
+# Optional: auto-detect Apple Metal / GPU / RAM and download matching Qwen2.5 GGUF model
+python backend/setup_local_llm.py
 ```
 
 ### 3. Build Frontend
@@ -215,6 +228,7 @@ Video-Clipper/
 │   ├── config.py                  # Portable env config & resolution presets
 │   ├── database.py                # SQLite state (projects, jobs, clips, logs, settings)
 │   ├── check_env.py               # Hardware & binary diagnostics
+│   ├── setup_local_llm.py         # Cross-platform GPU/RAM detector & Qwen2.5 GGUF downloader
 │   ├── requirements.txt           # Python dependencies
 │   ├── routes/api.py              # REST API, SSE streams & strict validation
 │   └── pipeline/
@@ -223,7 +237,7 @@ Video-Clipper/
 │       ├── hinglish.py            # Offline Devanagari Hindi -> Hinglish transliterator
 │       ├── scene_analyzer.py      # Optical flow + 52-blendshape emotion AI
 │       ├── ai_curator.py          # Gemini 2.5 Flash + offline local clip ranking
-│       ├── local_llm.py           # Offline Qwen2.5-3B-Instruct GGUF curator (JSON schema)
+│       ├── local_llm.py           # Auto-selected Qwen2.5 (7B/3B/1.5B/0.5B) GGUF curator
 │       ├── process_guard.py       # Child FFmpeg/FFprobe PID tracking & tree cleanup
 │       ├── layout_detector.py     # MediaPipe auto layout detection
 │       ├── speaker_detector.py    # Active speaker mouth/RMS tracking
