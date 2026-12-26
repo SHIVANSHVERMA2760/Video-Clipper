@@ -308,6 +308,80 @@ export async function manualCutClips(payload) {
   return res.json();
 }
 
+export async function fetchDownloadSettings() {
+  const res = await fetch(`${API_BASE}/downloads/settings`);
+  if (!res.ok) throw new Error("Failed to load download folder settings");
+  return res.json();
+}
+
+export async function updateDownloadSettings(downloadDir) {
+  const res = await fetch(`${API_BASE}/downloads/settings`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ download_dir: downloadDir || "" }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Invalid download folder" }));
+    throw new Error(err.detail || "Invalid download folder");
+  }
+  return res.json();
+}
+
+export async function openDownloadsFolder(path = "") {
+  const res = await fetch(`${API_BASE}/downloads/open`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: path || "" }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Could not open folder" }));
+    throw new Error(err.detail || "Could not open folder");
+  }
+  return res.json();
+}
+
+export async function downloadVideoWithProgress(payload, onProgress) {
+  const res = await fetch(`${API_BASE}/download-video/stream`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Download failed" }));
+    throw new Error(err.detail || "Download failed");
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finalResult = null;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split("\n\n");
+    buffer = chunks.pop() || "";
+    for (const chunk of chunks) {
+      const line = chunk.trim();
+      if (!line.startsWith("data:")) continue;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr) continue;
+      const evt = JSON.parse(jsonStr);
+      if (evt.type === "progress" && onProgress) {
+        onProgress(evt);
+      } else if (evt.type === "done") {
+        finalResult = evt.result;
+      } else if (evt.type === "error") {
+        throw new Error(evt.detail || "Download failed");
+      }
+    }
+  }
+  if (!finalResult) {
+    throw new Error("Download stream ended unexpectedly.");
+  }
+  return finalResult;
+}
+
 export async function downloadVideo(payload) {
   const res = await fetch(`${API_BASE}/download-video`, {
     method: "POST",

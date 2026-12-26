@@ -1315,16 +1315,37 @@ def _validate_download_url(raw_url: str) -> str:
     return clean
 
 
-# --- Video / Audio Link Downloader (.mp4 / .mkv / .mp3 via yt-dlp) ---
+class DownloadSettingsRequest(BaseModel):
+    download_dir: str = ""
 
-@router.post("/download-video")
-async def download_video_from_url(payload: DownloadVideoRequest):
-    """Downloads media from an external https:// link into .mp4, .mkv, or .mp3 inside the project's downloads/ folder."""
-    url = _validate_download_url(payload.url)
-    container = (payload.container or "mp4").lower().strip()
-    if container not in ("mp4", "mkv", "mp3"):
-        container = "mp4"
-    quality = (payload.quality or "1080p").lower().strip()
+
+class OpenFolderRequest(BaseModel):
+    path: Optional[str] = ""
+
+
+def _resolve_downloads_dir(project_id: Optional[str] = "", output_dir: Optional[str] = "") -> Path:
+    """Returns a validated dedicated downloads directory (custom request > saved setting > project/default downloads)."""
+    explicit = (output_dir or "").strip()
+    if explicit:
+        base = Path(_validate_output_dir(explicit))
+        dl = base if base.name.lower() == "downloads" else (base / "downloads")
+        dl.mkdir(parents=True, exist_ok=True)
+        return dl
+    saved = (get_app_setting("download_dir", "") or "").strip()
+    if saved and not (project_id or "").strip():
+        try:
+            dl = Path(_validate_output_dir(saved))
+            dl.mkdir(parents=True, exist_ok=True)
+            return dl
+        except Exception:
+            pass
+    _, base_out = _resolve_output_dir(project_id, "")
+    dl = Path(base_out) / "downloads"
+    dl.mkdir(parents=True, exist_ok=True)
+    return dl
+
+
+def _prepare_ytdlp_opts(container: str, quality: str, downloads_dir: Path):
     fmt_map = {
         "best": "bv*+ba/b",
         "1080p": "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b",
@@ -1332,60 +1353,197 @@ async def download_video_from_url(payload: DownloadVideoRequest):
         "480p": "bv*[height<=480]+ba/b[height<=480]/bv*+ba/b",
     }
     fmt_selector = "bestaudio/best" if container == "mp3" else fmt_map.get(quality, fmt_map["1080p"])
-
-    _, base_out = _resolve_output_dir(payload.project_id, payload.output_dir)
-    downloads_dir = Path(base_out) / "downloads"
-    downloads_dir.mkdir(parents=True, exist_ok=True)
     ffmpeg_dir = str(Path(FFMPEG_BIN).parent) if os.path.isfile(FFMPEG_BIN) else None
+    ydl_opts = {
+        "format": fmt_selector,
+        "outtmpl": str(downloads_dir / "%(title).80B [%(id)s].%(ext)s"),
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "restrictfilenames": True,
+        "socket_timeout": 30,
+        "retries": 3,
+    }
+    if container == "mp3":
+        ydl_opts["postprocessors"] = [{
+            "key": "FFmpegExtractAudio",
+            "preferredcodec": "mp3",
+            "preferredquality": "192",
+        }]
+    else:
+        ydl_opts["merge_output_format"] = container
+    if ffmpeg_dir:
+        ydl_opts["ffmpeg_location"] = ffmpeg_dir
+    return ydl_opts
+
+
+def _build_download_result(ydl, info, container: str):
+    final_path = ydl.prepare_filename(info)
+    base_p = Path(final_path)
+    target_p = base_p.with_suffix(f".{container}")
+    chosen = target_p if target_p.is_file() else base_p
+    if not chosen.is_file():
+        req_dls = info.get("requested_downloads") or []
+        if req_dls and req_dls[0].get("filepath") and os.path.isfile(req_dls[0]["filepath"]):
+            chosen = Path(req_dls[0]["filepath"])
+    return {
+        "title": (info.get("title") or chosen.stem)[:120],
+        "duration": float(info.get("duration") or 0.0),
+        "file_name": chosen.name,
+        "output_path": str(chosen.resolve()),
+        "folder": str(chosen.parent.resolve()),
+        "container": chosen.suffix.lstrip(".").lower() or container,
+        "file_size_mb": round(chosen.stat().st_size / (1024 * 1024), 2) if chosen.is_file() else 0.0,
+    }
+
+
+# --- Dedicated Downloads Folder Settings ---
+
+@router.get("/downloads/settings")
+def get_download_settings():
+    saved = (get_app_setting("download_dir", "") or "").strip()
+    if saved:
+        try:
+            dl = Path(_validate_output_dir(saved))
+            return {"download_dir": str(dl), "is_custom": True}
+        except Exception:
+            pass
+    default_dl = Path(settings.OUTPUT_DIR).resolve() / "downloads"
+    default_dl.mkdir(parents=True, exist_ok=True)
+    return {"download_dir": str(default_dl), "is_custom": False}
+
+
+@router.post("/downloads/settings")
+def update_download_settings(payload: DownloadSettingsRequest):
+    raw = (payload.download_dir or "").strip()
+    if not raw:
+        set_app_setting("download_dir", "")
+        default_dl = Path(settings.OUTPUT_DIR).resolve() / "downloads"
+        default_dl.mkdir(parents=True, exist_ok=True)
+        return {"download_dir": str(default_dl), "is_custom": False}
+    validated = _validate_output_dir(raw)
+    set_app_setting("download_dir", validated)
+    return {"download_dir": validated, "is_custom": True}
+
+
+@router.post("/downloads/open")
+def open_downloads_folder(payload: OpenFolderRequest):
+    import subprocess as _sp
+    import sys as _sys
+
+    target = Path(_validate_output_dir(payload.path)) if (payload.path or "").strip() else _resolve_downloads_dir("", "")
+    target.mkdir(parents=True, exist_ok=True)
+    try:
+        if _sys.platform.startswith("win"):
+            os.startfile(str(target))
+        elif _sys.platform == "darwin":
+            _sp.Popen(["open", str(target)])
+        else:
+            _sp.Popen(["xdg-open", str(target)])
+        return {"status": "opened", "path": str(target)}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Could not open folder: {e}")
+
+
+# --- Video / Audio Link Downloader (.mp4 / .mkv / .mp3 via yt-dlp) ---
+
+@router.post("/download-video")
+async def download_video_from_url(payload: DownloadVideoRequest):
+    """Downloads media from an external https:// link into .mp4, .mkv, or .mp3 inside the dedicated downloads folder."""
+    url = _validate_download_url(payload.url)
+    container = (payload.container or "mp4").lower().strip()
+    if container not in ("mp4", "mkv", "mp3"):
+        container = "mp4"
+    quality = (payload.quality or "1080p").lower().strip()
+    downloads_dir = _resolve_downloads_dir(payload.project_id, payload.output_dir)
+    ydl_opts = _prepare_ytdlp_opts(container, quality, downloads_dir)
 
     def _run_dl():
         import yt_dlp
-        out_tmpl = str(downloads_dir / "%(title).80B [%(id)s].%(ext)s")
-        ydl_opts = {
-            "format": fmt_selector,
-            "outtmpl": out_tmpl,
-            "noplaylist": True,
-            "quiet": True,
-            "no_warnings": True,
-            "restrictfilenames": True,
-            "socket_timeout": 30,
-            "retries": 3,
-        }
-        if container == "mp3":
-            ydl_opts["postprocessors"] = [{
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": "mp3",
-                "preferredquality": "192",
-            }]
-        else:
-            ydl_opts["merge_output_format"] = container
-        if ffmpeg_dir:
-            ydl_opts["ffmpeg_location"] = ffmpeg_dir
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=True)
-            final_path = ydl.prepare_filename(info)
-            base_p = Path(final_path)
-            target_p = base_p.with_suffix(f".{container}")
-            chosen = target_p if target_p.is_file() else base_p
-            if not chosen.is_file():
-                # Look for requested_downloads filepath if yt-dlp merged differently
-                req_dls = info.get("requested_downloads") or []
-                if req_dls and req_dls[0].get("filepath") and os.path.isfile(req_dls[0]["filepath"]):
-                    chosen = Path(req_dls[0]["filepath"])
-            return {
-                "title": (info.get("title") or chosen.stem)[:120],
-                "duration": float(info.get("duration") or 0.0),
-                "file_name": chosen.name,
-                "output_path": str(chosen.resolve()),
-                "container": chosen.suffix.lstrip(".").lower() or container,
-                "file_size_mb": round(chosen.stat().st_size / (1024 * 1024), 2) if chosen.is_file() else 0.0,
-            }
+            return _build_download_result(ydl, info, container)
 
     try:
-        result = await asyncio.to_thread(_run_dl)
-        return result
+        return await asyncio.to_thread(_run_dl)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Download failed: {str(e)[:300]}")
+
+
+@router.post("/download-video/stream")
+async def download_video_stream(payload: DownloadVideoRequest):
+    """Streams real-time download progress (%) via SSE while saving .mp4, .mkv, or .mp3 into the dedicated downloads folder."""
+    url = _validate_download_url(payload.url)
+    container = (payload.container or "mp4").lower().strip()
+    if container not in ("mp4", "mkv", "mp3"):
+        container = "mp4"
+    quality = (payload.quality or "1080p").lower().strip()
+    downloads_dir = _resolve_downloads_dir(payload.project_id, payload.output_dir)
+    ydl_opts = _prepare_ytdlp_opts(container, quality, downloads_dir)
+
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue = asyncio.Queue()
+
+    def _emit(event: Dict[str, Any]) -> None:
+        loop.call_soon_threadsafe(queue.put_nowait, event)
+
+    last_sent = {"pct": -1.0}
+
+    def _hook(d: Dict[str, Any]) -> None:
+        status = d.get("status")
+        if status == "downloading":
+            total = float(d.get("total_bytes") or d.get("total_bytes_estimate") or 0.0)
+            downloaded = float(d.get("downloaded_bytes") or 0.0)
+            pct = round(min(99.0, (downloaded / total) * 100.0), 1) if total > 0 else 0.0
+            if pct >= last_sent["pct"] + 0.5 or pct == 0.0:
+                last_sent["pct"] = pct
+                speed = float(d.get("speed") or 0.0)
+                eta = d.get("eta")
+                _emit({
+                    "type": "progress",
+                    "percent": pct,
+                    "downloaded_mb": round(downloaded / (1024 * 1024), 2),
+                    "total_mb": round(total / (1024 * 1024), 2) if total > 0 else 0.0,
+                    "speed_mb_s": round(speed / (1024 * 1024), 2) if speed > 0 else 0.0,
+                    "eta": int(eta) if isinstance(eta, (int, float)) else None,
+                    "status": "Downloading...",
+                })
+        elif status == "finished":
+            _emit({
+                "type": "progress",
+                "percent": 99.0,
+                "status": "Converting to .MP3..." if container == "mp3" else f"Merging .{container.upper()}...",
+            })
+
+    ydl_opts["progress_hooks"] = [_hook]
+
+    def _worker():
+        try:
+            import yt_dlp
+            _emit({"type": "progress", "percent": 0.0, "status": "Connecting..."})
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+                result = _build_download_result(ydl, info, container)
+            _emit({"type": "done", "result": result})
+        except Exception as e:
+            _emit({"type": "error", "detail": f"Download failed: {str(e)[:300]}"})
+        finally:
+            _emit({"type": "_eof"})
+
+    asyncio.create_task(asyncio.to_thread(_worker))
+
+    async def _event_gen():
+        while True:
+            evt = await queue.get()
+            if evt.get("type") == "_eof":
+                break
+            yield f"data: {json.dumps(evt)}\n\n"
+
+    return StreamingResponse(
+        _event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 # --- Settings Endpoint ---

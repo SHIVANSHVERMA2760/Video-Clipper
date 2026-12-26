@@ -1,6 +1,21 @@
-import React, { useState } from 'react';
-import { X, Download, CheckCircle2, AlertCircle, RefreshCw, Sparkles, Link2 } from 'lucide-react';
-import { downloadVideo } from '../api';
+import React, { useEffect, useState } from 'react';
+import {
+  X,
+  Download,
+  CheckCircle2,
+  AlertCircle,
+  RefreshCw,
+  Sparkles,
+  Link2,
+  FolderOpen,
+  Save,
+} from 'lucide-react';
+import {
+  downloadVideoWithProgress,
+  fetchDownloadSettings,
+  updateDownloadSettings,
+  openDownloadsFolder,
+} from '../api';
 
 export default function DownloaderModal({
   isOpen,
@@ -12,13 +27,53 @@ export default function DownloaderModal({
   const [url, setUrl] = useState('');
   const [format, setFormat] = useState('mp4');
   const [quality, setQuality] = useState('1080p');
+  const [downloadDir, setDownloadDir] = useState('');
+  const [dirSavedMsg, setDirSavedMsg] = useState('');
+  const [isSavingDir, setIsSavingDir] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [progress, setProgress] = useState(null);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    setDirSavedMsg('');
+    fetchDownloadSettings()
+      .then((s) => {
+        if (s?.download_dir) setDownloadDir(s.download_dir);
+      })
+      .catch(() => {
+        const fallback = activeProject?.output_dir || defaultOutputDir || 'outputs';
+        setDownloadDir(`${fallback}\\downloads`);
+      });
+  }, [isOpen, activeProject, defaultOutputDir]);
+
   if (!isOpen) return null;
 
-  const targetDir = activeProject?.output_dir || defaultOutputDir || 'outputs/';
+  const handleSaveDir = async () => {
+    setError('');
+    setDirSavedMsg('');
+    setIsSavingDir(true);
+    try {
+      const updated = await updateDownloadSettings(downloadDir.trim());
+      setDownloadDir(updated.download_dir);
+      setDirSavedMsg(updated.is_custom ? 'Saved' : 'Default');
+      setTimeout(() => setDirSavedMsg(''), 2000);
+    } catch (err) {
+      setError(err.message || 'Could not save download folder.');
+    } finally {
+      setIsSavingDir(false);
+    }
+  };
+
+  const handleOpenFolder = async () => {
+    setError('');
+    try {
+      await openDownloadsFolder(result?.folder || downloadDir.trim());
+    } catch (err) {
+      setError(err.message || 'Could not open downloads folder.');
+    }
+  };
 
   const handleDownload = async (e) => {
     e.preventDefault();
@@ -29,22 +84,30 @@ export default function DownloaderModal({
     }
     setError('');
     setResult(null);
+    setProgress({ percent: 0, status: 'Connecting...', downloaded_mb: 0, total_mb: 0, speed_mb_s: 0, eta: null });
     setIsDownloading(true);
     try {
-      const res = await downloadVideo({
-        url: cleaned,
-        container: format,
-        quality,
-        project_id: activeProject?.id || '',
-        output_dir: activeProject?.output_dir || '',
-      });
+      const res = await downloadVideoWithProgress(
+        {
+          url: cleaned,
+          container: format,
+          quality,
+          project_id: activeProject?.id || '',
+          output_dir: downloadDir.trim(),
+        },
+        (evt) => setProgress(evt)
+      );
+      setProgress({ percent: 100, status: 'Completed!' });
       setResult(res);
     } catch (err) {
       setError(err.message || 'Download failed.');
+      setProgress(null);
     } finally {
       setIsDownloading(false);
     }
   };
+
+  const pctValue = Math.max(0, Math.min(100, Number(progress?.percent ?? 0)));
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
@@ -52,7 +115,7 @@ export default function DownloaderModal({
         <div className="px-5 py-3.5 border-b border-dark-700 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Download className="w-4 h-4 text-brand-400" />
-            <h2 className="text-sm font-semibold text-slate-100">Video Downloader</h2>
+            <h2 className="text-sm font-semibold text-slate-100">Video &amp; Audio Downloader</h2>
           </div>
           <button
             type="button"
@@ -71,21 +134,52 @@ export default function DownloaderModal({
             </div>
           )}
 
-          {/* Destination banner */}
-          <div className="px-3 py-2 rounded-md bg-dark-950 border border-dark-700 flex items-center justify-between gap-2 text-[11px]">
-            <span className="text-slate-400">
-              Folder: <span className="text-slate-200 font-medium">{activeProject ? activeProject.name : 'Default'}</span>
-            </span>
-            <span className="font-mono text-slate-500 truncate max-w-[240px]" title={`${targetDir}\\downloads`}>
-              {targetDir}\downloads
-            </span>
+          {/* Dedicated Download Folder */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-medium text-slate-300 flex items-center gap-1.5">
+                <FolderOpen className="w-3.5 h-3.5 text-slate-400" />
+                <span>Dedicated Downloads Folder</span>
+              </label>
+              {dirSavedMsg && (
+                <span className="text-[11px] text-accent-green font-medium">{dirSavedMsg}</span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={downloadDir}
+                onChange={(e) => setDownloadDir(e.target.value)}
+                placeholder="outputs\downloads"
+                className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md bg-dark-950 border border-dark-700 text-[11px] font-mono text-slate-200 placeholder-slate-500 focus:outline-none focus:border-brand-500"
+              />
+              <button
+                type="button"
+                onClick={handleSaveDir}
+                disabled={isSavingDir}
+                title="Save as default downloads folder"
+                className="px-2.5 py-1.5 rounded-md border border-dark-700 bg-dark-850 hover:bg-dark-800 text-[11px] text-slate-200 flex items-center gap-1 shrink-0 disabled:opacity-50"
+              >
+                <Save className="w-3 h-3" />
+                <span>Save</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenFolder}
+                title="Open downloads folder"
+                className="px-2.5 py-1.5 rounded-md border border-dark-700 bg-dark-850 hover:bg-dark-800 text-[11px] text-slate-200 flex items-center gap-1 shrink-0"
+              >
+                <FolderOpen className="w-3 h-3" />
+                <span>Open</span>
+              </button>
+            </div>
           </div>
 
           {/* URL */}
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-slate-300 flex items-center gap-1.5">
               <Link2 className="w-3.5 h-3.5 text-slate-400" />
-              <span>Video Link (https://)</span>
+              <span>Video / Audio Link (https://)</span>
             </label>
             <input
               type="url"
@@ -106,7 +200,8 @@ export default function DownloaderModal({
                     key={ext}
                     type="button"
                     onClick={() => setFormat(ext)}
-                    className={`py-1.5 rounded text-xs uppercase font-mono transition ${
+                    disabled={isDownloading}
+                    className={`py-1.5 rounded text-xs uppercase font-mono transition disabled:opacity-50 ${
                       format === ext ? 'bg-dark-800 text-slate-100 font-semibold' : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
@@ -126,7 +221,8 @@ export default function DownloaderModal({
                 <select
                   value={quality}
                   onChange={(e) => setQuality(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-md bg-dark-950 border border-dark-700 text-xs text-slate-200 focus:outline-none focus:border-brand-500"
+                  disabled={isDownloading}
+                  className="w-full px-2.5 py-1.5 rounded-md bg-dark-950 border border-dark-700 text-xs text-slate-200 focus:outline-none focus:border-brand-500 disabled:opacity-50"
                 >
                   <option value="best">Best Available</option>
                   <option value="1080p">1080p Full HD</option>
@@ -136,6 +232,35 @@ export default function DownloaderModal({
               )}
             </div>
           </div>
+
+          {/* Live Download Progress */}
+          {isDownloading && progress && (
+            <div className="p-3 rounded-md bg-dark-950 border border-brand-500/40 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-200 font-medium">{progress.status || 'Downloading...'}</span>
+                <span className="font-mono font-semibold text-brand-400">{pctValue.toFixed(1)}%</span>
+              </div>
+              <div className="w-full h-2 rounded-full bg-dark-800 overflow-hidden">
+                <div
+                  className="h-full bg-brand-500 transition-all duration-150"
+                  style={{ width: `${pctValue}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px] font-mono text-slate-500">
+                <span>
+                  {progress.total_mb > 0
+                    ? `${progress.downloaded_mb} / ${progress.total_mb} MB`
+                    : progress.downloaded_mb > 0
+                    ? `${progress.downloaded_mb} MB`
+                    : 'Preparing stream...'}
+                </span>
+                <span>
+                  {progress.speed_mb_s > 0 ? `${progress.speed_mb_s} MB/s` : ''}
+                  {progress.eta != null ? ` · ETA ${progress.eta}s` : ''}
+                </span>
+              </div>
+            </div>
+          )}
 
           {/* Success result */}
           {result && (
@@ -152,16 +277,26 @@ export default function DownloaderModal({
                   {result.file_size_mb} MB · .{result.container}
                   {result.duration > 0 ? ` · ${Math.round(result.duration)}s` : ''}
                 </span>
-                {onUseInAiClips && result.container !== 'mp3' && (
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => onUseInAiClips(result.output_path)}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded bg-brand-600 hover:bg-brand-500 text-white text-[11px] font-medium"
+                    onClick={handleOpenFolder}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded border border-dark-700 bg-dark-850 hover:bg-dark-800 text-slate-200 text-[11px]"
                   >
-                    <Sparkles className="w-3 h-3" />
-                    <span>Send to AI Clips</span>
+                    <FolderOpen className="w-3 h-3" />
+                    <span>Open Folder</span>
                   </button>
-                )}
+                  {onUseInAiClips && result.container !== 'mp3' && (
+                    <button
+                      type="button"
+                      onClick={() => onUseInAiClips(result.output_path)}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded bg-brand-600 hover:bg-brand-500 text-white text-[11px] font-medium"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>Send to AI Clips</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -180,7 +315,11 @@ export default function DownloaderModal({
               className="flex items-center gap-1.5 px-4 py-2 rounded-md bg-brand-600 hover:bg-brand-500 text-xs font-medium text-white disabled:opacity-50"
             >
               {isDownloading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-              <span>{isDownloading ? 'Downloading...' : `Download .${format.toUpperCase()}`}</span>
+              <span>
+                {isDownloading
+                  ? `Downloading ${Math.round(pctValue)}%...`
+                  : `Download .${format.toUpperCase()}`}
+              </span>
             </button>
           </div>
         </form>
