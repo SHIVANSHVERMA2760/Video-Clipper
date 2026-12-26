@@ -542,11 +542,22 @@ class WhisperTranscriber:
         if language and language.strip().lower() not in ("", "auto"):
             lang_hint = language.strip().lower()
 
+        target_tx_lang = (translate_to or "").lower().strip()
+        if target_tx_lang in ("none", "same", "off"):
+            target_tx_lang = ""
+
+        def _maybe_apply_hinglish(data: Dict[str, Any]) -> Dict[str, Any]:
+            if target_tx_lang == "hinglish":
+                from pipeline.hinglish import transliterate_transcript_to_hinglish
+                return transliterate_transcript_to_hinglish(data)
+            return data
+
         # 1. Fast path: Check YouTube subtitles if URL provided
         if youtube_url and ("youtube.com" in youtube_url or "youtu.be" in youtube_url):
             yt_subs = YouTubeCaptionExtractor.extract_from_url(youtube_url)
             if yt_subs and yt_subs.get("words"):
                 print("[WhisperTranscriber] Fast path: using YouTube JSON3 word timestamps.")
+                yt_subs = _maybe_apply_hinglish(yt_subs)
                 if os.path.exists(wav_path):
                     yt_subs["energy_spikes"] = AudioEnergyAnalyzer.analyze_energy_spikes(wav_path)
                 os.makedirs(os.path.dirname(output_json_path), exist_ok=True)
@@ -559,6 +570,7 @@ class WhisperTranscriber:
             sidecar = EmbeddedSubtitleExtractor.find_and_parse_sidecar(video_path)
             if sidecar and sidecar.get("words"):
                 print(f"[WhisperTranscriber] Fast path: using {sidecar.get('source')}.")
+                sidecar = _maybe_apply_hinglish(sidecar)
                 if os.path.exists(wav_path):
                     sidecar["energy_spikes"] = AudioEnergyAnalyzer.analyze_energy_spikes(wav_path)
                 os.makedirs(os.path.dirname(output_json_path), exist_ok=True)
@@ -567,15 +579,18 @@ class WhisperTranscriber:
                 return sidecar
 
         # 1b. Fast path: Embedded MKV/MP4 subtitles (movies, web series, anime)
-        target_tx_lang = (translate_to or "").lower().strip()
-        if target_tx_lang in ("none", "same", "off"):
-            target_tx_lang = ""
-
-        if use_embedded_subs and video_path and not (target_tx_lang and target_tx_lang != "en"):
-            emb_pref = "en" if target_tx_lang == "en" else (lang_hint or "en")
+        if use_embedded_subs and video_path and not (target_tx_lang and target_tx_lang not in ("en", "hinglish")):
+            emb_pref = "hi" if target_tx_lang == "hinglish" else ("en" if target_tx_lang == "en" else (lang_hint or "en"))
             emb_subs = EmbeddedSubtitleExtractor.extract_from_video(video_path, preferred_lang=emb_pref)
-            if emb_subs and emb_subs.get("words") and (not target_tx_lang or (emb_subs.get("language") or "").lower().startswith(target_tx_lang)):
+            emb_lang = (emb_subs.get("language") or "").lower() if emb_subs else ""
+            emb_ok = bool(emb_subs and emb_subs.get("words")) and (
+                not target_tx_lang
+                or (target_tx_lang == "hinglish" and emb_lang.startswith("hi"))
+                or (target_tx_lang == "en" and emb_lang.startswith("en"))
+            )
+            if emb_ok:
                 print(f"[WhisperTranscriber] Fast path: using embedded subtitles ({emb_subs.get('language')}).")
+                emb_subs = _maybe_apply_hinglish(emb_subs)
                 if os.path.exists(wav_path):
                     emb_subs["energy_spikes"] = AudioEnergyAnalyzer.analyze_energy_spikes(wav_path)
                 os.makedirs(os.path.dirname(output_json_path), exist_ok=True)
@@ -741,11 +756,15 @@ class WhisperTranscriber:
                 "energy_spikes": energy_spikes
             }
 
+            # 100% offline Hindi Devanagari -> Romanized Hinglish transliteration (no internet)
+            if target_tx_lang == "hinglish":
+                transcript_data = _maybe_apply_hinglish(transcript_data)
+
             # Optional Gemini translation for non-English target languages when API key is configured
             if (
                 target_tx_lang
                 and target_tx_lang in EmbeddedSubtitleExtractor.LANG_ALIASES
-                and target_tx_lang != "en"
+                and target_tx_lang not in ("en", "hinglish")
                 and target_tx_lang != (info.language or "").lower()
             ):
                 gemini_key = (settings.GEMINI_API_KEY or "").strip()

@@ -62,6 +62,8 @@ def _sanitize_lang(val: Optional[str], default: str = "") -> str:
     s = (val or "").strip().lower()
     if s in ("", "auto", "none", "same", "off"):
         return default
+    if s == "hinglish":
+        return "hinglish"
     return s if _SAFE_LANG_RE.match(s) else default
 
 
@@ -282,6 +284,13 @@ def get_system_status():
         pass
 
     has_gemini = bool(settings.GEMINI_API_KEY and len(settings.GEMINI_API_KEY.strip()) > 5)
+    try:
+        from pipeline.local_llm import is_local_llm_available, get_local_model_path
+        local_llm_ready = is_local_llm_available()
+        local_llm_model = get_local_model_path().name if get_local_model_path() else ""
+    except Exception:
+        local_llm_ready = False
+        local_llm_model = ""
     active_gpu = hw.get("active_gpu")
 
     return {
@@ -315,7 +324,9 @@ def get_system_status():
             "output_resolution": "1080p / 4K (9:16 & 16:9)"
         },
         "integrations": {
-            "gemini_configured": has_gemini
+            "gemini_configured": has_gemini,
+            "local_llm_ready": local_llm_ready,
+            "local_llm_model": local_llm_model
         },
         "storage": {
             "output_dir": settings.OUTPUT_DIR,
@@ -1261,6 +1272,120 @@ async def manual_cut_clips(payload: ManualCutRequest):
         "clips": cut_results,
         "job": get_job(job_id)
     }
+
+
+class DownloadVideoRequest(BaseModel):
+    url: str
+    container: Optional[str] = "mp4"
+    quality: Optional[str] = "1080p"
+    project_id: Optional[str] = ""
+    output_dir: Optional[str] = ""
+
+
+def _validate_download_url(raw_url: str) -> str:
+    """Strictly validates external https:// video URLs and blocks loopback/private/metadata SSRF targets."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    clean = (raw_url or "").strip()
+    if not clean or clean.startswith("-") or len(clean) > 1024 or any(ch in clean for ch in ("\x00", "\r", "\n")):
+        raise HTTPException(status_code=400, detail="Invalid video URL.")
+    parsed = urlparse(clean)
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        raise HTTPException(status_code=400, detail="Only https:// video URLs are allowed.")
+    host = parsed.hostname.lower().strip("[]")
+    if host in ("localhost", "ip6-localhost") or host.endswith(".local"):
+        raise HTTPException(status_code=400, detail="Local/private URLs are blocked.")
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            raise HTTPException(status_code=400, detail="Private or loopback IP URLs are blocked.")
+    except ValueError:
+        # Resolve hostname to block DNS pointing at internal/metadata IPs
+        try:
+            for info in socket.getaddrinfo(host, None):
+                resolved_ip = ipaddress.ip_address(info[4][0])
+                if resolved_ip.is_private or resolved_ip.is_loopback or resolved_ip.is_link_local or resolved_ip.is_reserved:
+                    raise HTTPException(status_code=400, detail="URL resolves to a blocked private address.")
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+    return clean
+
+
+# --- Video / Audio Link Downloader (.mp4 / .mkv / .mp3 via yt-dlp) ---
+
+@router.post("/download-video")
+async def download_video_from_url(payload: DownloadVideoRequest):
+    """Downloads media from an external https:// link into .mp4, .mkv, or .mp3 inside the project's downloads/ folder."""
+    url = _validate_download_url(payload.url)
+    container = (payload.container or "mp4").lower().strip()
+    if container not in ("mp4", "mkv", "mp3"):
+        container = "mp4"
+    quality = (payload.quality or "1080p").lower().strip()
+    fmt_map = {
+        "best": "bv*+ba/b",
+        "1080p": "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b",
+        "720p": "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b",
+        "480p": "bv*[height<=480]+ba/b[height<=480]/bv*+ba/b",
+    }
+    fmt_selector = "bestaudio/best" if container == "mp3" else fmt_map.get(quality, fmt_map["1080p"])
+
+    _, base_out = _resolve_output_dir(payload.project_id, payload.output_dir)
+    downloads_dir = Path(base_out) / "downloads"
+    downloads_dir.mkdir(parents=True, exist_ok=True)
+    ffmpeg_dir = str(Path(FFMPEG_BIN).parent) if os.path.isfile(FFMPEG_BIN) else None
+
+    def _run_dl():
+        import yt_dlp
+        out_tmpl = str(downloads_dir / "%(title).80B [%(id)s].%(ext)s")
+        ydl_opts = {
+            "format": fmt_selector,
+            "outtmpl": out_tmpl,
+            "noplaylist": True,
+            "quiet": True,
+            "no_warnings": True,
+            "restrictfilenames": True,
+            "socket_timeout": 30,
+            "retries": 3,
+        }
+        if container == "mp3":
+            ydl_opts["postprocessors"] = [{
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "mp3",
+                "preferredquality": "192",
+            }]
+        else:
+            ydl_opts["merge_output_format"] = container
+        if ffmpeg_dir:
+            ydl_opts["ffmpeg_location"] = ffmpeg_dir
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+            final_path = ydl.prepare_filename(info)
+            base_p = Path(final_path)
+            target_p = base_p.with_suffix(f".{container}")
+            chosen = target_p if target_p.is_file() else base_p
+            if not chosen.is_file():
+                # Look for requested_downloads filepath if yt-dlp merged differently
+                req_dls = info.get("requested_downloads") or []
+                if req_dls and req_dls[0].get("filepath") and os.path.isfile(req_dls[0]["filepath"]):
+                    chosen = Path(req_dls[0]["filepath"])
+            return {
+                "title": (info.get("title") or chosen.stem)[:120],
+                "duration": float(info.get("duration") or 0.0),
+                "file_name": chosen.name,
+                "output_path": str(chosen.resolve()),
+                "container": chosen.suffix.lstrip(".").lower() or container,
+                "file_size_mb": round(chosen.stat().st_size / (1024 * 1024), 2) if chosen.is_file() else 0.0,
+            }
+
+    try:
+        result = await asyncio.to_thread(_run_dl)
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Download failed: {str(e)[:300]}")
 
 
 # --- Settings Endpoint ---

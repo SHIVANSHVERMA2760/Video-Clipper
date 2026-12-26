@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   Plus, Film, Trash2, X, Search, Play, Scissors, Layers,
-  Sparkles, FolderOpen, FolderPlus, Cpu, Pencil
+  Sparkles, FolderOpen, FolderPlus, Cpu, Pencil, Download
 } from 'lucide-react';
 import Header from './components/Header';
 import WelcomeModal from './components/WelcomeModal';
@@ -15,6 +15,7 @@ import SettingsDrawer from './components/SettingsDrawer';
 import TrashModal from './components/TrashModal';
 import VideoMergerModal from './components/VideoMergerModal';
 import ManualCutterModal from './components/ManualCutterModal';
+import DownloaderModal from './components/DownloaderModal';
 import {
   fetchSystemStatus, fetchProfile, saveProfile,
   fetchProjects, createProject, updateProject, deleteProject,
@@ -43,6 +44,7 @@ export default function App() {
   const [newJobOpen, setNewJobOpen] = useState(false);
   const [mergerOpen, setMergerOpen] = useState(false);
   const [manualCutOpen, setManualCutOpen] = useState(false);
+  const [downloaderOpen, setDownloaderOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [trashModalOpen, setTrashModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -516,6 +518,7 @@ export default function App() {
         onOpenNewJob={() => setNewJobOpen(true)}
         onOpenManualCut={() => setManualCutOpen(true)}
         onOpenMerger={() => setMergerOpen(true)}
+        onOpenDownloader={() => setDownloaderOpen(true)}
         onOpenTrash={() => setTrashModalOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
       />
@@ -538,8 +541,8 @@ export default function App() {
             </div>
           </div>
 
-          {/* 3 Mode Cards: AI, Manual Cut, Merge */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {/* 4 Mode Cards: AI, Manual Cut, Merge, Download */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <button
               type="button"
               onClick={() => setNewJobOpen(true)}
@@ -579,6 +582,20 @@ export default function App() {
               </div>
               <p className="text-xs text-slate-500">
                 Stack any two videos top &amp; bottom in 9:16 with custom split ratio and audio choice.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDownloaderOpen(true)}
+              className="p-4 rounded-lg bg-dark-900 hover:bg-dark-850 border border-dark-700 hover:border-brand-500 text-left transition space-y-1.5"
+            >
+              <div className="flex items-center gap-2 text-sm font-medium text-slate-100">
+                <Download className="w-4 h-4 text-brand-400" />
+                <span>Download Video</span>
+              </div>
+              <p className="text-xs text-slate-500">
+                Download from YouTube or video links straight to local .mp4 or .mkv files.
               </p>
             </button>
           </div>
@@ -862,6 +879,17 @@ export default function App() {
         isOpen={mergerOpen}
         onClose={() => setMergerOpen(false)}
         activeProject={activeProject}
+      />
+
+      <DownloaderModal
+        isOpen={downloaderOpen}
+        onClose={() => setDownloaderOpen(false)}
+        activeProject={activeProject}
+        defaultOutputDir={defaultOutputDir}
+        onUseInAiClips={() => {
+          setDownloaderOpen(false);
+          setNewJobOpen(true);
+        }}
       />
 
       <ManualCutterModal

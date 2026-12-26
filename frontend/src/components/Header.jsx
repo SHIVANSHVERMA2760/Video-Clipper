@@ -1,7 +1,7 @@
 import React from 'react';
-import { Scissors, Layers, Plus, Settings, Cpu, Trash2, Activity } from 'lucide-react';
+import { Scissors, Layers, Plus, Settings, Cpu, Trash2, Activity, Download } from 'lucide-react';
 
-export default function Header({ systemStatus, trashedCount = 0, onOpenNewJob, onOpenMerger, onOpenManualCut, onOpenTrash, onOpenSettings }) {
+export default function Header({ systemStatus, trashedCount = 0, onOpenNewJob, onOpenMerger, onOpenManualCut, onOpenDownloader, onOpenTrash, onOpenSettings }) {
   const isNvencReady = systemStatus?.ffmpeg?.nvenc_available;
 
   return (
@@ -45,6 +45,15 @@ export default function Header({ systemStatus, trashedCount = 0, onOpenNewJob, o
           >
             <Layers className="w-3.5 h-3.5 text-slate-400" />
             <span className="hidden sm:inline">Merge</span>
+          </button>
+
+          <button
+            onClick={onOpenDownloader}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-dark-850 hover:bg-dark-800 border border-dark-700 text-slate-200 text-xs font-medium transition"
+            title="Download a video by link into MP4 or MKV"
+          >
+            <Download className="w-3.5 h-3.5 text-slate-400" />
+            <span className="hidden sm:inline">Download</span>
           </button>
 
           <button

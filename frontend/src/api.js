@@ -308,6 +308,19 @@ export async function manualCutClips(payload) {
   return res.json();
 }
 
+export async function downloadVideo(payload) {
+  const res = await fetch(`${API_BASE}/download-video`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Download failed" }));
+    throw new Error(err.detail || "Download failed");
+  }
+  return res.json();
+}
+
 export function getClipMediaUrl(clip) {
   if (!clip || !clip.id) return "";
   if (clip.render_status !== "ready" && !clip.rendered_video_path) return "";

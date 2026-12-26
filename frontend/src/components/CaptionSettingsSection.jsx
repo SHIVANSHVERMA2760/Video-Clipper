@@ -67,6 +67,7 @@ export default function CaptionSettingsSection({
             className="w-full px-2.5 py-1.5 rounded-md bg-dark-950 border border-dark-700 text-xs text-slate-200 focus:outline-none focus:border-brand-500 disabled:opacity-40"
           >
             <option value="">Same as Audio (No Translation)</option>
+            <option value="hinglish">Hinglish (Offline Roman Hindi)</option>
             <option value="en">English (Offline Local Whisper)</option>
             {WORLD_LANGUAGES.filter((l) => l.code !== 'en').map((l) => (
               <option key={l.code} value={l.code}>{l.label}</option>
@@ -193,7 +194,9 @@ export default function CaptionSettingsSection({
               preview
             </span>
             <span className="text-[10px] text-slate-500 shrink-0">
-              {translateLang === 'en'
+              {translateLang === 'hinglish'
+                ? 'Offline Hindi → Hinglish'
+                : translateLang === 'en'
                 ? 'Local Whisper → EN'
                 : translateLang
                 ? `Gemini API → ${translateLang.toUpperCase()}`

@@ -59,6 +59,10 @@ tools/uv.exe
 tools/*.exe
 tools/*.zip
 
+# Large downloaded local LLM weights
+*.gguf
+*.safetensors
+
 # OS & editor files
 .DS_Store
 Thumbs.db

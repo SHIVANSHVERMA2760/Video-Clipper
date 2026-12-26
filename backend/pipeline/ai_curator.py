@@ -116,7 +116,7 @@ class ViralClipCurator:
                 )
 
         print(f"[ViralClipCurator] Running Local Multimodal Behavior & Beat Engine ({c_type}, dur={d_mode}) across full {video_duration:.1f}s video for {target_clip_count} clips.")
-        return ViralClipCurator._fallback_heuristic_detection(
+        candidates = ViralClipCurator._fallback_heuristic_detection(
             transcript_data,
             video_duration,
             f"Autonomous local multimodal behavior & energy analysis ({c_type})",
@@ -126,6 +126,23 @@ class ViralClipCurator:
             d_mode,
             scene_data
         )
+
+        # Refine scores, titles & hook reasons with local Qwen2.5-3B-Instruct GGUF if installed
+        try:
+            from pipeline.local_llm import is_local_llm_available, LocalLLMCurator, get_local_model_path
+            if is_local_llm_available() and candidates:
+                m_name = get_local_model_path().name if get_local_model_path() else "local-gguf"
+                print(f"[ViralClipCurator] Refining {len(candidates)} candidate clips offline with local LLM ({m_name})...")
+                candidates = LocalLLMCurator.curate_candidates(
+                    candidates=candidates,
+                    transcript_segments=transcript_data.get("segments", []),
+                    content_type=c_type,
+                    content_title=c_title,
+                )
+        except Exception as llm_err:
+            print(f"[ViralClipCurator] Local LLM refinement skipped ({llm_err}); keeping multimodal beat selections.")
+
+        return candidates
 
     @staticmethod
     def _chunk_segments(segments: List[Dict[str, Any]], chunk_seconds: float = 480.0) -> List[List[Dict[str, Any]]]:

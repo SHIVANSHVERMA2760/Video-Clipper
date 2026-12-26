@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 
 from config import settings, get_allowed_origins, HARDWARE_PROFILE
 from database import init_db
+from pipeline.process_guard import terminate_all_children
 from routes.api import router as api_router
 
 app = FastAPI(
@@ -101,6 +102,13 @@ def on_startup():
     print(f"Encoder: {hw['encoder_label']} [mode={hw['accel_mode']}, parallel={hw['max_parallel_renders']}]")
     print(f"Default Outputs: {settings.OUTPUT_DIR}")
     print("==================================================")
+
+
+@app.on_event("shutdown")
+def on_shutdown():
+    killed = terminate_all_children()
+    if killed:
+        print(f"[Shutdown] Terminated {killed} active child media worker(s).")
 
 
 if __name__ == "__main__":

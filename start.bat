@@ -50,16 +50,12 @@ echo [3/4] Checking Port 8000...
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }"
 
 echo.
-echo [4/4] Starting Full-Stack Server on http://localhost:8000 ...
-echo Keep this window open while using AutoShorts AI.
+echo [4/4] Launching AutoShorts AI Desktop Window...
+echo Closing the app window cleanly stops the backend and all FFmpeg workers.
+echo (Click the "Backend" button inside the app to view live logs and pipeline logic.)
 echo.
 
-:: Wait until server responds, then open BOTH Frontend Studio and Backend Logic Monitor tabs
-start /b powershell -NoProfile -ExecutionPolicy Bypass -Command "for($i=0;$i -lt 30;$i++){try{$r=Invoke-WebRequest -Uri 'http://127.0.0.1:8000/api/system/status' -UseBasicParsing -TimeoutSec 1;if($r.StatusCode -eq 200){Start-Process 'http://localhost:8000';Start-Sleep -Milliseconds 300;Start-Process 'http://localhost:8000/monitor.html';break}}catch{};Start-Sleep -Milliseconds 500}"
-
-cd /d "%~dp0backend"
-"%PY_EXE%" -m uvicorn main:app --host 127.0.0.1 --port 8000
+"%PY_EXE%" "%~dp0desktop_app.py"
 
 echo.
-echo Server stopped.
-pause
+echo AutoShorts closed cleanly. Zero background workers left running.

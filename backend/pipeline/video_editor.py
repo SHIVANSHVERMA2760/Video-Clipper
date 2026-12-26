@@ -11,6 +11,7 @@ from config import (
     AUDIO_LOUDNORM_FILTER, RESOLUTION_PRESETS
 )
 from pipeline.layout_detector import LayoutDetector, get_face_detector
+from pipeline.process_guard import run_tracked
 from pipeline.reframer import DynamicReframer
 import mediapipe as mp
 
@@ -925,11 +926,11 @@ class VideoRenderEngine:
             for use_hwd, enc, label in attempts:
                 cmd = _build_render_cmd(use_hwd, enc)
                 try:
-                    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="ignore", timeout=600)
-                    if res.returncode == 0 and os.path.isfile(output_mp4_path) and os.path.getsize(output_mp4_path) > 0:
+                    rc, _, err = run_tracked(cmd, timeout=600)
+                    if rc == 0 and os.path.isfile(output_mp4_path) and os.path.getsize(output_mp4_path) > 0:
                         rendered_ok = True
                         break
-                    last_err = res.stderr[-400:]
+                    last_err = err[-400:]
                 except subprocess.TimeoutExpired:
                     last_err = f"{label} timed out after 600s"
                 print(f"[VideoRenderEngine] Attempt '{label}' failed: {last_err}")
@@ -979,8 +980,8 @@ class VideoRenderEngine:
             "-movflags", "+faststart",
             output_mp4_path
         ]
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="ignore")
-        if res.returncode == 0 and os.path.isfile(output_mp4_path) and os.path.getsize(output_mp4_path) > 0:
+        rc, _, _ = run_tracked(cmd)
+        if rc == 0 and os.path.isfile(output_mp4_path) and os.path.getsize(output_mp4_path) > 0:
             return output_mp4_path
         # Fallback re-encode if container/codec does not allow stream copy to MP4
         enc_cmd = [
@@ -993,9 +994,9 @@ class VideoRenderEngine:
             "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart",
             output_mp4_path
         ]
-        res2 = subprocess.run(enc_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="ignore")
-        if res2.returncode != 0 or not os.path.isfile(output_mp4_path):
-            raise RuntimeError(f"Fast cut failed: {res2.stderr[-500:]}")
+        rc2, _, err2 = run_tracked(enc_cmd)
+        if rc2 != 0 or not os.path.isfile(output_mp4_path):
+            raise RuntimeError(f"Fast cut failed: {err2[-500:]}")
         return output_mp4_path
 
     @staticmethod
@@ -1045,10 +1046,10 @@ class VideoRenderEngine:
                 output_path
             ])
             try:
-                res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="ignore", timeout=600)
-                if res.returncode == 0 and os.path.isfile(output_path) and os.path.getsize(output_path) > 0:
+                rc, _, err = run_tracked(cmd, timeout=600)
+                if rc == 0 and os.path.isfile(output_path) and os.path.getsize(output_path) > 0:
                     return output_path
-                last_err = res.stderr[-500:]
+                last_err = err[-500:]
             except subprocess.TimeoutExpired:
                 last_err = "CPU fallback FFmpeg render timed out after 600s"
         raise RuntimeError(f"Render fallback also failed: {last_err}")

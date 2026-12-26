@@ -1,9 +1,9 @@
 import json
 import os
-import subprocess
 from pathlib import Path
 from typing import Dict, Any, Tuple
 from config import FFMPEG_BIN, FFPROBE_BIN, NVENC_AVAILABLE
+from pipeline.process_guard import run_tracked
 
 
 class MediaInspector:
@@ -26,11 +26,11 @@ class MediaInspector:
             video_path
         ]
 
-        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if result.returncode != 0:
-            raise RuntimeError(f"ffprobe failed: {result.stderr}")
+        rc, out, err = run_tracked(cmd)
+        if rc != 0:
+            raise RuntimeError(f"ffprobe failed: {err}")
 
-        data = json.loads(result.stdout)
+        data = json.loads(out)
         format_info = data.get("format", {})
         duration = float(format_info.get("duration", 0.0))
 
@@ -121,8 +121,8 @@ class AudioProxyExtractor:
         ]
 
         # Disk streaming: ffmpeg demuxes audio directly to output without loading full video into RAM
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="ignore")
-        if res.returncode != 0 or not os.path.isfile(output_wav_path) or os.path.getsize(output_wav_path) == 0:
+        rc, _, err = run_tracked(cmd)
+        if rc != 0 or not os.path.isfile(output_wav_path) or os.path.getsize(output_wav_path) == 0:
             # Handle video files with no audio stream cleanly by generating silent wav matching duration
             info = MediaInspector.inspect(video_path)
             if not info.get("has_audio"):
@@ -134,11 +134,11 @@ class AudioProxyExtractor:
                     "-acodec", "pcm_s16le",
                     output_wav_path
                 ]
-                sres = subprocess.run(silent_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="ignore")
-                if sres.returncode != 0:
-                    raise RuntimeError(f"FFmpeg silent audio fallback failed: {sres.stderr[-500:]}")
+                src, _, serr = run_tracked(silent_cmd)
+                if src != 0:
+                    raise RuntimeError(f"FFmpeg silent audio fallback failed: {serr[-500:]}")
             else:
-                raise RuntimeError(f"FFmpeg audio extraction failed: {res.stderr[-800:]}")
+                raise RuntimeError(f"FFmpeg audio extraction failed: {err[-800:]}")
 
         return output_wav_path
 
@@ -175,8 +175,8 @@ class AudioProxyExtractor:
                 output_proxy_path
             ])
 
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if res.returncode != 0:
-            raise RuntimeError(f"FFmpeg proxy generation failed: {res.stderr}")
+        rc, _, err = run_tracked(cmd)
+        if rc != 0:
+            raise RuntimeError(f"FFmpeg proxy generation failed: {err}")
 
         return output_proxy_path

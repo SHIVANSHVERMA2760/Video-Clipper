@@ -1,10 +1,10 @@
 import os
-import subprocess
 from pathlib import Path
 from typing import Dict, Any, Optional
 
 from config import FFMPEG_BIN, GPU_HW_AVAILABLE, NVENC_ENCODING_ARGS, CPU_FALLBACK_ARGS
 from pipeline.audio_extractor import MediaInspector
+from pipeline.process_guard import run_tracked
 from pipeline.video_editor import VideoRenderEngine
 
 
@@ -190,20 +190,12 @@ class VideoMerger:
             cmd.extend(["-movflags", "+faststart", output_mp4_path])
             return cmd
 
-        res = subprocess.run(
-            _build_cmd(GPU_HW_AVAILABLE),
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, encoding="utf-8", errors="ignore"
-        )
-        if res.returncode != 0 or not os.path.isfile(output_mp4_path) or os.path.getsize(output_mp4_path) == 0:
+        rc, _, _ = run_tracked(_build_cmd(GPU_HW_AVAILABLE))
+        if rc != 0 or not os.path.isfile(output_mp4_path) or os.path.getsize(output_mp4_path) == 0:
             # Automatic CPU fallback
-            res2 = subprocess.run(
-                _build_cmd(False),
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, encoding="utf-8", errors="ignore"
-            )
-            if res2.returncode != 0 or not os.path.isfile(output_mp4_path) or os.path.getsize(output_mp4_path) == 0:
-                raise RuntimeError(f"Vertical video merge failed: {res2.stderr[-600:]}")
+            rc2, _, err2 = run_tracked(_build_cmd(False))
+            if rc2 != 0 or not os.path.isfile(output_mp4_path) or os.path.getsize(output_mp4_path) == 0:
+                raise RuntimeError(f"Vertical video merge failed: {err2[-600:]}")
 
         return {
             "output_path": output_mp4_path,

@@ -1,0 +1,244 @@
+import gc
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+MODELS_DIR = Path(__file__).resolve().parent / "models"
+DEFAULT_GGUF_NAME = "qwen2.5-3b-instruct-q4_k_m.gguf"
+
+
+def get_local_model_path() -> Optional[Path]:
+    """Locate the downloaded local GGUF model file inside backend/pipeline/models/."""
+    env_override = os.environ.get("LOCAL_LLM_MODEL_PATH", "").strip()
+    if env_override and os.path.isfile(env_override):
+        return Path(env_override)
+    default_path = MODELS_DIR / DEFAULT_GGUF_NAME
+    if default_path.is_file():
+        return default_path
+    # Fallback: any .gguf model placed in models/
+    if MODELS_DIR.is_dir():
+        for p in sorted(MODELS_DIR.glob("*.gguf")):
+            if p.is_file() and p.stat().st_size > 100 * 1024 * 1024:
+                return p
+    return None
+
+
+def is_local_llm_available() -> bool:
+    if get_local_model_path() is None:
+        return False
+    try:
+        import llama_cpp  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+class LocalLLMCurator:
+    """
+    100% offline local Qwen2.5-3B-Instruct (Q4_K_M GGUF) clip curator.
+    Strictly sequential VRAM discipline: loads the model, ranks/titles clips in JSON,
+    then immediately unloads and garbage-collects so GPU VRAM stays free for NVENC.
+    """
+
+    @staticmethod
+    def _extract_json_array(text: str) -> List[Dict[str, Any]]:
+        if not text:
+            return []
+        cleaned = text.strip()
+        # Strip markdown fences if present
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.I)
+        cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+
+        # 1. Direct parse
+        try:
+            data = json.loads(cleaned)
+            if isinstance(data, list):
+                return data
+            if isinstance(data, dict) and isinstance(data.get("clips"), list):
+                return data["clips"]
+        except Exception:
+            pass
+
+        # 2. Balanced decode from the first '[' or '{' (handles trailing text/brackets)
+        start_obj = cleaned.find("{")
+        start_arr = cleaned.find("[")
+        candidates = [i for i in (start_obj, start_arr) if i != -1]
+        if candidates:
+            start = min(candidates)
+            try:
+                decoder = json.JSONDecoder()
+                data, _ = decoder.raw_decode(cleaned[start:])
+                if isinstance(data, list):
+                    return data
+                if isinstance(data, dict) and isinstance(data.get("clips"), list):
+                    return data["clips"]
+            except Exception as err:
+                candidate = re.sub(r",\s*([\]}])", r"\1", cleaned[start:])
+                try:
+                    data = json.loads(candidate)
+                    if isinstance(data, list):
+                        return data
+                    if isinstance(data, dict) and isinstance(data.get("clips"), list):
+                        return data["clips"]
+                except Exception:
+                    print(f"[LocalLLMCurator] JSON parse warning: {err}")
+        return []
+
+    @classmethod
+    def curate_candidates(
+        cls,
+        candidates: List[Dict[str, Any]],
+        transcript_segments: List[Dict[str, Any]],
+        content_type: str = "gaming",
+        content_title: str = "",
+        n_gpu_layers: int = -1,
+        n_ctx: int = 4096,
+    ) -> List[Dict[str, Any]]:
+        """
+        Re-scores, ranks, and writes catchy titles + hook reasons for pre-detected candidate
+        clip windows using the local 3B GGUF model. Keeps timestamps anchored to real
+        multimodal scene peaks so cuts never hallucinate out-of-range times.
+        """
+        model_path = get_local_model_path()
+        if not model_path or not candidates:
+            return candidates
+
+        from llama_cpp import Llama
+
+        def _snippet(st: float, et: float) -> str:
+            parts = []
+            for seg in transcript_segments or []:
+                if float(seg.get("end", 0.0)) >= st and float(seg.get("start", 0.0)) <= et:
+                    txt = str(seg.get("text", "")).strip()
+                    if txt:
+                        parts.append(txt)
+                if len(" ".join(parts)) >= 220:
+                    break
+            return " ".join(parts)[:220]
+
+        llm = None
+        try:
+            try:
+                llm = Llama(
+                    model_path=str(model_path),
+                    n_gpu_layers=n_gpu_layers,
+                    n_ctx=n_ctx,
+                    verbose=False,
+                )
+            except Exception as gpu_err:
+                print(f"[LocalLLMCurator] GPU load failed ({gpu_err}); retrying on CPU...")
+                llm = Llama(
+                    model_path=str(model_path),
+                    n_gpu_layers=0,
+                    n_ctx=n_ctx,
+                    verbose=False,
+                )
+
+            batch_size = 10
+            updated: List[Dict[str, Any]] = []
+            title_hint = f' about "{content_title}"' if content_title else ""
+
+            for b_start in range(0, len(candidates), batch_size):
+                batch = candidates[b_start : b_start + batch_size]
+                items_prompt = []
+                for idx, c in enumerate(batch):
+                    snip = _snippet(float(c.get("start_time", 0.0)), float(c.get("end_time", 0.0)))
+                    items_prompt.append(
+                        f"{idx}: [{c.get('moment_type', 'scene')}] "
+                        f"{c.get('start_time', 0):.0f}s-{c.get('end_time', 0):.0f}s "
+                        f"base_score={c.get('virality_score', 70)} | dialogue: \"{snip}\""
+                    )
+
+                prompt = (
+                    f"You are a viral short-form video editor curating {content_type} clips{title_hint}.\n"
+                    f"For each numbered clip below, return a JSON object with a single key \"clips\" containing "
+                    f"an array of EXACTLY {len(batch)} objects with keys: "
+                    f"idx (int), virality_score (int 1-100), youtube_title (short catchy title ending with #Shorts), "
+                    f"hook_reason (1 short sentence explaining why viewers will watch).\n"
+                    f"Score exciting/emotional/funny/clutch moments much higher than routine or boring dialogue.\n\n"
+                    + "\n".join(items_prompt)
+                )
+
+                schema = {
+                    "type": "object",
+                    "properties": {
+                        "clips": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "idx": {"type": "integer"},
+                                    "virality_score": {"type": "integer"},
+                                    "youtube_title": {"type": "string"},
+                                    "hook_reason": {"type": "string"},
+                                },
+                                "required": ["idx", "virality_score", "youtube_title", "hook_reason"],
+                            },
+                        }
+                    },
+                    "required": ["clips"],
+                }
+
+                try:
+                    resp = llm.create_chat_completion(
+                        messages=[
+                            {"role": "system", "content": "Return ONLY valid JSON matching the schema."},
+                            {"role": "user", "content": prompt},
+                        ],
+                        response_format={"type": "json_object", "schema": schema},
+                        temperature=0.25,
+                        max_tokens=1024,
+                    )
+                except Exception:
+                    resp = llm.create_chat_completion(
+                        messages=[
+                            {"role": "system", "content": "Return ONLY valid JSON object {\"clips\": [...]}. No extra text."},
+                            {"role": "user", "content": prompt},
+                        ],
+                        temperature=0.25,
+                        max_tokens=1024,
+                    )
+                raw = resp["choices"][0]["message"]["content"]
+                parsed = cls._extract_json_array(raw)
+                by_idx = {}
+                for obj in parsed:
+                    if not isinstance(obj, dict):
+                        continue
+                    raw_idx = obj.get("idx")
+                    try:
+                        if raw_idx is not None and not isinstance(raw_idx, bool):
+                            by_idx[int(raw_idx)] = obj
+                    except (TypeError, ValueError):
+                        pass
+
+                for idx, c in enumerate(batch):
+                    item = dict(c)
+                    ai = by_idx.get(idx)
+                    if ai:
+                        try:
+                            sc = int(ai.get("virality_score", item.get("virality_score", 70)))
+                            item["virality_score"] = max(1, min(100, sc))
+                        except Exception:
+                            pass
+                        raw_title = str(ai.get("youtube_title") or "").strip()
+                        if raw_title:
+                            if "#shorts" not in raw_title.lower():
+                                raw_title = f"{raw_title} #Shorts"
+                            item["youtube_title"] = raw_title[:100]
+                        raw_hook = str(ai.get("hook_reason") or "").strip()
+                        if raw_hook:
+                            item["hook_reason"] = raw_hook[:220]
+                    updated.append(item)
+
+            # Re-rank and flag single #1 best pick
+            updated.sort(key=lambda x: int(x.get("virality_score", 0)), reverse=True)
+            for i, item in enumerate(updated):
+                item["is_best_pick"] = (i == 0)
+            return updated
+        finally:
+            if llm is not None:
+                del llm
+            gc.collect()
+            print("[LocalLLMCurator] Model unloaded and memory freed.")
