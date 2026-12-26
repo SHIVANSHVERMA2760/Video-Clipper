@@ -151,7 +151,8 @@ class PipelineOrchestrator:
                 content_type,
                 content_title,
                 clip_duration_mode,
-                scene_data
+                scene_data,
+                lambda msg, level="INFO": add_job_log(job_id, msg, level=level)
             )
 
             save_candidate_clips(job_id, candidate_clips, content_type=content_type)

@@ -86,12 +86,24 @@ flowchart LR
 
 ---
 
-## 🤖 Optional Offline Local AI Model (Qwen2.5-3B-Instruct GGUF)
+## 🤖 Optional Offline Local AI Model (Auto-Matched to Any Hardware)
 
-AutoShorts works 100% offline with zero API keys. Adding the quantized **Qwen2.5-3B-Instruct (`Q4_K_M`, ~2.0 GB)** model enables local GPU-accelerated clip ranking, catchy `#Shorts` titles, and hook reasoning while keeping VRAM usage tiny (~2.3s load on RTX 3050 6 GB, unloaded immediately after Stage 3 so NVENC has full VRAM):
+AutoShorts works 100% offline with zero API keys. GitHub rejects files over 100 MB, so multi-GB `.gguf` weights are **not** stored in the repo — instead, run the built-in hardware detector to automatically download the best-fit quantized **Qwen2.5-Instruct** model for your **Windows PC (NVIDIA / AMD / Intel)**, **Mac (Apple Silicon Metal)**, or **Linux**:
 
-- Uses `llama-cpp-python` with **GBNF JSON-schema decoding** so outputs are strictly structured JSON.
-- Place `qwen2.5-3b-instruct-q4_k_m.gguf` inside `backend/pipeline/models/` (ignored by Git via `*.gguf`).
+```bash
+python backend/setup_local_llm.py --check   # Preview recommended model for your hardware
+python backend/setup_local_llm.py           # Download best-fit model into backend/pipeline/models/
+```
+
+| Hardware Tier | Auto-Selected Model | Size |
+|---|---|---:|
+| **≥ 10 GB VRAM** (or Apple Silicon **≥ 24 GB RAM**) | `qwen2.5-7b-instruct-q4_k_m.gguf` | ~4.7 GB |
+| **4–9 GB VRAM** (or Apple Silicon **16 GB RAM**) | `qwen2.5-3b-instruct-q4_k_m.gguf` | ~2.0 GB |
+| **< 4 GB VRAM / iGPU / CPU (≥ 8 GB RAM)** | `qwen2.5-1.5b-instruct-q4_k_m.gguf` | ~1.0 GB |
+| **Low-RAM (< 8 GB RAM)** | `qwen2.5-0.5b-instruct-q4_k_m.gguf` | ~0.4 GB |
+
+- Supports **NVIDIA CUDA** (`main_gpu=0`), **Apple Metal**, **AMD/Intel Vulkan/ROCm**, and automatic **CPU fallback**.
+- Uses `llama-cpp-python` with **GBNF JSON-schema decoding**, thread locking (`_LLM_LOCK`), live `job_logs` reporting, and immediate VRAM cleanup after Stage 3.
 - Automatically detected at startup and reported in `GET /api/system/status` (`integrations.local_llm_ready`).
 
 ---

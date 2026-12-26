@@ -86,7 +86,8 @@ class ViralClipCurator:
         content_type: str = "gaming",
         content_title: str = "",
         clip_duration_mode: str = "auto_mix",
-        scene_data: Optional[Dict[str, Any]] = None
+        scene_data: Optional[Dict[str, Any]] = None,
+        log_fn=None
     ) -> List[Dict[str, Any]]:
         """
         Scans the ENTIRE video timeline (from 0s to video_duration, including 2-3+ hour movies/VODs)
@@ -130,17 +131,30 @@ class ViralClipCurator:
         # Refine scores, titles & hook reasons with local Qwen2.5-3B-Instruct GGUF if installed
         try:
             from pipeline.local_llm import is_local_llm_available, LocalLLMCurator, get_local_model_path
+            model_p = get_local_model_path()
             if is_local_llm_available() and candidates:
-                m_name = get_local_model_path().name if get_local_model_path() else "local-gguf"
-                print(f"[ViralClipCurator] Refining {len(candidates)} candidate clips offline with local LLM ({m_name})...")
+                m_name = model_p.name if model_p else "local-gguf"
+                msg = f"Stage 3: Refining {len(candidates)} clips offline with local LLM ({m_name})..."
+                print(f"[ViralClipCurator] {msg}")
+                if log_fn:
+                    log_fn(msg, "INFO")
                 candidates = LocalLLMCurator.curate_candidates(
                     candidates=candidates,
                     transcript_segments=transcript_data.get("segments", []),
                     content_type=c_type,
                     content_title=c_title,
+                    log_fn=log_fn,
                 )
+            elif log_fn:
+                log_fn(f"Stage 3: Local LLM skipped (available={is_local_llm_available()}, model={bool(model_p)}).", "WARNING")
         except Exception as llm_err:
-            print(f"[ViralClipCurator] Local LLM refinement skipped ({llm_err}); keeping multimodal beat selections.")
+            err_msg = f"Stage 3: Local LLM refinement failed ({llm_err}); keeping multimodal beat selections."
+            print(f"[ViralClipCurator] {err_msg}")
+            if log_fn:
+                try:
+                    log_fn(err_msg, "WARNING")
+                except Exception:
+                    pass
 
         return candidates
 
